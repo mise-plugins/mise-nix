@@ -88,33 +88,8 @@ local function find_project_root(filename, cwd, i)
   end
 end
 
----Get joint hash of files
----@param ... string File to hash
----@return string?
-local function get_hash(...)
-  if ... == nil then
-    return nil
-  end
-
-  local files = { ... }
-  local command = ("cat%s | openssl sha256"):format(string.rep(" %q", #files))
-  local handle = io.popen(command:format(table.unpack(files)))
-  if handle ~= nil then
-    local result = handle:read("*l")
-    local status, _, _ = handle:close()
-    if status then
-      local hash = string.gsub(result, "[^ ]+ ", "")
-      return hash
-    else
-      return nil
-    end
-  else
-    return nil
-  end
-end
-
 ---Load environment from handle
----@param handle file*?
+---@param handle file?
 ---@return DevEnv?
 local function get_env(handle)
   if handle ~= nil then
@@ -130,7 +105,7 @@ end
 
 ---Get environment info
 ---@param options Options
----@return {tag: string, env: DevEnv}?
+---@return {env: DevEnv}?
 local function load_env(options)
   if options.flake_lock == nil then
     options.flake_lock = "flake.lock"
@@ -145,7 +120,6 @@ local function load_env(options)
     return nil
   end
 
-  local flake_file = ("%s/%s"):format(project_root, "flake.nix")
   local lock_file = ("%s/%s"):format(project_root, options.flake_lock)
   local profile_dir = ("%s/%s"):format(project_root, options.profile_dir)
 
@@ -154,73 +128,39 @@ local function load_env(options)
     return nil
   end
 
-  local hash = get_hash(flake_file, lock_file)
-  if hash == nil then
-    log("Unable to hash flake files")
-    return nil
-  end
-
-  local temp_dir = string.gsub(os.getenv("TMPDIR") or "/tmp", "/+$", "")
-  local filename = ("%s/mise-nix-%s"):format(temp_dir, hash)
-  local tag = ("%s:%s"):format(project_root, hash)
-
   ---@type DevEnv?
-  local env = nil
+  local env = get_env(io.popen(([=[
+    set -eu
 
-  -- check if already loaded
-  if os.getenv("MISE_NIX") == tag then
-    return nil
-  end
+    PROFILE_DIR=%q
+    LOCK_FILE=%q
 
-  if exists(filename) then
-    -- load from cache
-    env = get_env(io.open(filename))
-  end
+    mkdir -p "${PROFILE_DIR}"
+
+    nix profile wipe-history \
+      --quiet \
+      --profile "${PROFILE_DIR}/profile"
+
+    nix print-dev-env \
+      --quiet \
+      --profile "${PROFILE_DIR}/profile" \
+      --reference-lock-file "${LOCK_FILE}" \
+      --option warn-dirty false \
+      --json
+  ]=]):format(profile_dir, lock_file)))
 
   if env == nil then
-    -- generate from nix and cache result
-    env = get_env(io.popen(([=[
-      set -eu
-
-      PROFILE_DIR=%q
-      LOCK_FILE=%q
-
-      mkdir -p "${PROFILE_DIR}"
-
-      nix profile wipe-history \
-        --quiet \
-        --profile "${PROFILE_DIR}/profile"
-
-      nix print-dev-env \
-        --quiet \
-        --profile "${PROFILE_DIR}/profile" \
-        --reference-lock-file "${LOCK_FILE}" \
-        --option warn-dirty false \
-        --json
-    ]=]):format(profile_dir, lock_file)))
-
-    if env == nil then
-      log("Failed to load environment")
-      return nil
-    end
-
-    local file = io.open(filename, "w")
-    if file ~= nil then
-      file:write(json.encode(env))
-      file:close()
-    end
+    log("Failed to load environment")
+    return nil
   end
 
-  ---@cast env DevEnv
-  return { tag = tag, env = env }
+  return { env = env }
 end
 
----@module 'utils'
 return {
   exists = exists,
   find_project_root = find_project_root,
   get_cwd = get_cwd,
-  get_hash = get_hash,
   load_env = load_env,
   log = log,
 }

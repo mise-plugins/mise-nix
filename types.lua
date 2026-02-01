@@ -22,8 +22,10 @@
 
 --- Mise plugin
 ---@class Plugin: PluginBase
----@field MisePath fun(self: Plugin, ctx: Context): string[] Update PATH
----@field MiseEnv fun(self: Plugin, ctx: Context): {key: string, value: string}[] Update environment
+---@field MiseEnv fun(self: Plugin, ctx: Context):
+---| { cacheable?: boolean, watch_files?: string[], env?: { key: string, value: string }[] } Update environment
+---@field MisePath fun(self: Plugin, ctx: Context):
+---| string[] Update PATH
 
 --- VFox built-in strings library
 ---@class Strings
