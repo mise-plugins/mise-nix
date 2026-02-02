@@ -38,16 +38,9 @@ function PLUGIN.MiseEnv(_, ctx)
     end
   end
 
-  local cacheable
-  local watch_files
-
-  if options.flake_lock then
-    cacheable = true
-    watch_files = { options.flake_lock }
-  else
-    cacheable = false
-    watch_files = {}
-  end
-
-  return { cacheable = cacheable, watch_files = watch_files, env = env }
+  return {
+    cacheable = true,
+    watch_files = { result.lock_file },
+    env = env,
+  }
 end

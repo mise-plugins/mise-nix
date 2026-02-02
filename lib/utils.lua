@@ -1,68 +1,33 @@
+---@type Json
 local json = require("json")
 
 ---@type Strings
 local strings = require("strings")
 
-if table.unpack == nil then
-  table.unpack = unpack
-end
+---@type Cmd
+local cmd = require("cmd")
 
----Log info to stderr
----@param message any
-local function log(message, ...)
-  if ... ~= nil then
-    local args = { ... }
-    for i, value in ipairs(args) do
-      if type(value) == "table" then
-        args[i] = json.encode(value)
-      end
-    end
-    message = message:format(table.unpack(args))
-  elseif type(message) ~= "string" then
-    message = json.encode(message)
-  end
+---@type File
+local file = require("file")
 
-  print(("printf 'mise-nix: %%s\n' %q >&2"):format(message))
-end
-
----Check if file exists
----@param filename string Filename to check
----@return boolean
-local function exists(filename)
-  local handle = io.open(filename, "r")
-  if handle ~= nil then
-    handle:close()
-    return true
-  else
-    return false
-  end
-end
+---@type Log
+local log = require("log")
 
 ---Get current working directory
 ---@return string?
 local function get_cwd()
-  local handle = io.popen("pwd")
-  if handle ~= nil then
-    local result = handle:read("*l")
-    handle:close()
-    return result
-  else
-    return nil
+  local ok, result = pcall(cmd.exec, "pwd")
+  if ok and result then
+    return strings.trim_space(result)
   end
+  return nil
 end
 
 ---Find project root
 ---@param filename string Project filename (e.g. flake.nix)
 ---@param cwd string? Initial directory to search
 ---@return string?
-local function find_project_root(filename, cwd, i)
-  if i == nil then
-    i = 10
-  end
-  if i == 0 then
-    return nil
-  end
-
+local function find_project_root(filename, cwd)
   if cwd == nil then
     cwd = get_cwd()
     if cwd == nil then
@@ -72,7 +37,7 @@ local function find_project_root(filename, cwd, i)
 
   ---@cast cwd string
 
-  if exists(("%s/%s"):format(cwd, filename)) then
+  if file.exists(file.join_path(cwd, filename)) then
     return cwd
   else
     if cwd == "/" then
@@ -84,17 +49,17 @@ local function find_project_root(filename, cwd, i)
     if parent == "" then
       parent = "/"
     end
-    return find_project_root(filename, parent, i - 1)
+    return find_project_root(filename, parent)
   end
 end
 
----Load environment from handle
----@param handle file?
+---Load environment from command output
+---@param command string
 ---@return DevEnv?
-local function get_env(handle)
-  if handle ~= nil then
-    local status, data = pcall(json.decode, handle:read("*a"))
-    handle:close()
+local function get_env(command)
+  local ok, result = pcall(cmd.exec, command)
+  if ok and result then
+    local status, data = pcall(json.decode, result)
     if status and type(data) == "table" then
       return data
     end
@@ -105,7 +70,7 @@ end
 
 ---Get environment info
 ---@param options Options
----@return {env: DevEnv}?
+---@return {env: DevEnv, lock_file: string}?
 local function load_env(options)
   if options.flake_lock == nil then
     options.flake_lock = "flake.lock"
@@ -116,20 +81,20 @@ local function load_env(options)
 
   local project_root = find_project_root("flake.nix")
   if project_root == nil then
-    log("Unable to find flake")
+    log.error("Unable to find flake")
     return nil
   end
 
-  local lock_file = ("%s/%s"):format(project_root, options.flake_lock)
-  local profile_dir = ("%s/%s"):format(project_root, options.profile_dir)
+  local lock_file = file.join_path(project_root, options.flake_lock)
+  local profile_dir = file.join_path(project_root, options.profile_dir)
 
-  if not exists(lock_file) then
-    log("Lock file does not exist: %s", lock_file)
+  if not file.exists(lock_file) then
+    log.error("Lock file does not exist:", lock_file)
     return nil
   end
 
   ---@type DevEnv?
-  local env = get_env(io.popen(([=[
+  local env = get_env(([=[
     set -eu
 
     PROFILE_DIR=%q
@@ -147,20 +112,17 @@ local function load_env(options)
       --reference-lock-file "${LOCK_FILE}" \
       --option warn-dirty false \
       --json
-  ]=]):format(profile_dir, lock_file)))
+  ]=]):format(profile_dir, lock_file))
 
   if env == nil then
-    log("Failed to load environment")
+    log.error("Failed to load environment")
     return nil
   end
 
-  return { env = env }
+  return { env = env, lock_file = lock_file }
 end
 
 return {
-  exists = exists,
   find_project_root = find_project_root,
-  get_cwd = get_cwd,
   load_env = load_env,
-  log = log,
 }
