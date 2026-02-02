@@ -101,6 +101,7 @@ local function load_env(options)
     LOCK_FILE=%q
 
     mkdir -p "${PROFILE_DIR}"
+    echo "*" > "${PROFILE_DIR}/.gitignore"
 
     nix profile wipe-history \
       --quiet \
